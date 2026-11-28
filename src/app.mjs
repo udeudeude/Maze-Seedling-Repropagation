@@ -21,6 +21,7 @@ import {snapshotFileName,sceneAsPng,canShareSnapshot,drawSnapshotPlayerBadge} fr
 import {MAX_BACKUP_BYTES,createLibraryBackup,parseLibraryBackup,mergeLibraryBackup,
   libraryBackupFileName,mazeFileName,canShareMaze} from "./maze-backup.mjs";
 import {suggestWalls,applyCaptureFindings} from "./maze-recognize.mjs";
+import {createMazeFromPhotoReview} from "./maze-scan-create.mjs";
 import {compareScanReview,compareHoleCenters,holeForPhotoReview} from "./maze-scan-evaluation.mjs";
 import {newPhotoReference,editPhotoReference,photoReferenceLabels} from "./maze-photo-reference.mjs";
 import {fingerprintRectifiedPixels,makePhotoReferencePackage} from "./maze-photo-reference-export.mjs";
@@ -174,7 +175,8 @@ function activateLibrary(updated,message){
   try{localStorage.setItem(STORAGE,serializeMaze(maze));}
   catch(error){console.warn("Legacy recovery copy was not updated",error);}
   markSaved(true);
-  el("menuDialog").close();setView("build");redrawAll();
+  if(el("menuDialog").open)el("menuDialog").close();
+  setView("build");redrawAll();
   notice(message||"Maze opened");
   return true;
 }
@@ -2107,6 +2109,7 @@ function initializePhoto() {
         "Mark every actual feature, then check completion to compare. "+
         "This does not change the maze to import.";
       el("applyScanButton").disabled=true;
+      el("addScanToCurrentButton").disabled=true;
       return;
     }
     const spanCount=scanResult.segments?.length??0;
@@ -2133,9 +2136,10 @@ function initializePhoto() {
       spanCount+" straight image spans, "+scanMarkers.size+" approved markers ("+
       unconfirmedMarkers+" unconfirmed). Circle and sticker guesses are NOT selected automatically: "+
       "their positions on the physical grid have not been calibrated. "+instruction;
-    el("applyScanButton").disabled=scanSelected.size===0&&scanSelectedHoles.size===0&&scanMarkers.size===0;
-    el("applyScanButton").textContent="Import "+scanSelected.size+" walls, "+
-      scanSelectedHoles.size+" holes, "+scanMarkers.size+" markers";
+    const noSelections=scanSelected.size===0&&scanSelectedHoles.size===0&&scanMarkers.size===0;
+    el("applyScanButton").disabled=noSelections;
+    el("addScanToCurrentButton").disabled=noSelections;
+    el("applyScanButton").textContent="Create new maze from scan";
   }
   // The historical physical-grid alignment is not yet proven. Correcting
   // 18-by-18 proposals on a small phone requires being able to inspect each
@@ -2555,23 +2559,48 @@ function initializePhoto() {
     scanMarkers.clear();scanMarkerEdits.clear();
     scanResult=null;
   });
-  el("applyScanButton").addEventListener("click",()=>{
-    if(photoReferenceMode)return;
-    if(!scanGuide||(!scanSelected.size&&!scanSelectedHoles.size&&!scanMarkers.size))return;
-    const suggestions=[...scanSelected].map(key=>{
+  const reviewedScanSelections=()=>({
+    walls:[...scanSelected].map(key=>{
       const [x,z]=key.split(",").map(Number);
       return {x,z};
-    });
-    const {maze:updated,appliedWalls,annotatedHoles,movedMarkers,skippedHoles}=applyCaptureFindings(
-      maze,suggestions,[...scanSelectedHoles.values()],
-      Object.fromEntries(scanMarkers));
+    }),
+    holes:[...scanSelectedHoles.values()],
+    markers:Object.fromEntries(scanMarkers)
+  });
+  el("applyScanButton").addEventListener("click",()=>{
+    if(photoReferenceMode||!scanGuide||
+       (!scanSelected.size&&!scanSelectedHoles.size&&!scanMarkers.size))return;
+    // Import into a NEW document: existing authored walls, holes, media and
+    // recovered native fields must never contaminate a photographed board.
+    if(!persist())return alert("Save unavailable. Export your current maze before creating a scanned maze.");
+    try{
+      const {maze:scanned,appliedWalls,annotatedHoles,movedMarkers,skippedHoles}=
+        createMazeFromPhotoReview({...reviewedScanSelections(),theme:maze.data.theme});
+      if(!activateLibrary(addMaze(library,scanned),"Photographed maze created."))return;
+      photoGuide=scanGuide;
+      renderBoard();
+      notice("Created a separate maze from "+appliedWalls+" reviewed walls, "+
+        annotatedHoles+" holes and "+movedMarkers+" approved Start/Finish markers. "+
+        (movedMarkers<2?"Place any missing Start or Finish before exploring. ":"")+
+        (skippedHoles?"Skipped "+skippedHoles+" conflicting holes. ":"")+
+        "The previous maze is unchanged.");
+    }catch(error){
+      alert("Could not create photographed maze: "+error.message);
+    }
+  });
+  el("addScanToCurrentButton").addEventListener("click",()=>{
+    if(photoReferenceMode||!scanGuide||
+       (!scanSelected.size&&!scanSelectedHoles.size&&!scanMarkers.size))return;
+    const {walls,holes,markers}=reviewedScanSelections();
+    const {maze:updated,appliedWalls,annotatedHoles,movedMarkers,skippedHoles}=
+      applyCaptureFindings(maze,walls,holes,markers);
     photoGuide=scanGuide;
     commit(updated);
     setView("build");
-    notice("Imported "+appliedWalls+" wall tiles, "+annotatedHoles+
-      " holes and "+movedMarkers+" updated start/finish markers."+
+    notice("Added "+appliedWalls+" reviewed wall tiles and "+annotatedHoles+
+      " holes; "+movedMarkers+" Start/Finish markers updated."+
       (skippedHoles?" Skipped "+skippedHoles+" holes conflicting with existing tiles.":"")+
-      " Review your maze.");
+      " Other existing cells were kept.");
   });
   el("traceButton").addEventListener("click",()=>{
     try {

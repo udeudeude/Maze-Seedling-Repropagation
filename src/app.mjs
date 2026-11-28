@@ -2568,8 +2568,8 @@ function initializePhoto() {
     markers:Object.fromEntries(scanMarkers)
   });
   el("applyScanButton").addEventListener("click",()=>{
-    if(photoReferenceMode||!scanGuide||
-       (!scanSelected.size&&!scanSelectedHoles.size&&!scanMarkers.size))return;
+    if(photoReferenceMode)return;
+    if(!scanGuide||(!scanSelected.size&&!scanSelectedHoles.size&&!scanMarkers.size))return;
     // Import into a NEW document: existing authored walls, holes, media and
     // recovered native fields must never contaminate a photographed board.
     if(!persist())return alert("Save unavailable. Export your current maze before creating a scanned maze.");
@@ -2589,8 +2589,8 @@ function initializePhoto() {
     }
   });
   el("addScanToCurrentButton").addEventListener("click",()=>{
-    if(photoReferenceMode||!scanGuide||
-       (!scanSelected.size&&!scanSelectedHoles.size&&!scanMarkers.size))return;
+    if(photoReferenceMode)return;
+    if(!scanGuide||(!scanSelected.size&&!scanSelectedHoles.size&&!scanMarkers.size))return;
     const {walls,holes,markers}=reviewedScanSelections();
     const {maze:updated,appliedWalls,annotatedHoles,movedMarkers,skippedHoles}=
       applyCaptureFindings(maze,walls,holes,markers);

@@ -23,6 +23,7 @@ import {MAX_BACKUP_BYTES,createLibraryBackup,parseLibraryBackup,mergeLibraryBack
 import {suggestWalls,applyCaptureFindings} from "./maze-recognize.mjs";
 import {compareScanReview,compareHoleCenters,holeForPhotoReview} from "./maze-scan-evaluation.mjs";
 import {newPhotoReference,editPhotoReference,photoReferenceLabels} from "./maze-photo-reference.mjs";
+import {fingerprintRectifiedPixels,makePhotoReferencePackage} from "./maze-photo-reference-export.mjs";
 import {scanReviewWarning} from "./maze-scan-notice.mjs";
 import {reviewCellAt,reviewPixelAt,centeredReviewScroll} from "./maze-scan-viewport.mjs";
 import {LIBRARY_STORAGE_KEY,newLibrary,readLibrary,activeDocument,saveActiveDocument,
@@ -1961,20 +1962,62 @@ function initializePhoto() {
     photoReferenceMode=false;
     photoReference=newPhotoReference();
     el("scanReviewComplete").disabled=true;
+    el("exportPhotoReferenceButton").disabled=true;
     el("scanReviewTitle").textContent="Review detected walls";
   }
   function invalidateScanMeasurement() {
     scanMeasurementReport="";
     el("scanReviewComplete").checked=false;
     el("measureScanButton").disabled=true;
+    el("exportPhotoReferenceButton").disabled=true;
     el("copyScanReportButton").hidden=true;
     el("scanMeasurementResult").textContent="No measurement yet.";
   }
   el("scanReviewComplete").addEventListener("change",()=>{
     scanMeasurementReport="";
-    el("measureScanButton").disabled=!photoReferenceMode||!el("scanReviewComplete").checked||!scanResult;
+    const ready=photoReferenceMode&&el("scanReviewComplete").checked&&!!scanResult;
+    el("measureScanButton").disabled=!ready;
+    el("exportPhotoReferenceButton").disabled=!ready;
     el("copyScanReportButton").hidden=true;
     el("scanMeasurementResult").textContent="No measurement yet.";
+  });
+  // The original pixels never enter the exported file. A hash of the EXACT
+  // rectified RGBA plane locks every label to one alignment; storing only grid
+  // dimensions would let future tests accidentally score the wrong photograph.
+  el("exportPhotoReferenceButton").addEventListener("click",async()=>{
+    if(!photoReferenceMode||photoSuggestionsSeen||!scanResult||!scanPixels||
+        !el("scanReviewComplete").checked)return;
+    const button=el("exportPhotoReferenceButton");
+    const pixels=scanPixels,labels=photoReference;
+    const corners=photoCorners.map(point=>({...point}));
+    const columns=Number(maze.data.scale[0]),rows=Number(maze.data.scale[2]);
+    const sourceSize={width:canvas.width,height:canvas.height};
+    const insets=Object.fromEntries(["top","right","bottom","left"].map(side=>[
+      side,Number(el("gridInset"+side[0].toUpperCase()+side.slice(1)+"Slider").value)/100
+    ]));
+    button.disabled=true;
+    try{
+      const photoHash=await fingerprintRectifiedPixels(pixels);
+      // Rendering, new photo selection and corner changes all invalidate the
+      // reference while digesting. Never save a stale label/image pairing.
+      if(!photoReferenceMode||photoSuggestionsSeen||pixels!==scanPixels||
+          labels!==photoReference||!el("scanReviewComplete").checked)
+        throw new Error("The photograph or labels changed; review the current image.");
+      const packet=makePhotoReferencePackage({reference:labels,photoHash,
+        sourceSize,rectifiedSize:{width:pixels.width,height:pixels.height},
+        corners,insets,columns,rows,complete:true});
+      const saved=await offerJsonFile(JSON.stringify(packet,null,2),
+        "maze-photo-reference-"+photoHash.slice(0,12)+".json",
+        "Independent physical-maze reference labels");
+      el("scanMeasurementResult").textContent=saved+" Labels and alignment only, no photograph. "+
+        "Keep the separately retained original photograph to reproduce this benchmark.";
+    }catch(error){
+      el("scanMeasurementResult").textContent="Reference export unavailable: "+error.message;
+    }finally{
+      button.disabled=!(photoReferenceMode&&!photoSuggestionsSeen&&
+        pixels===scanPixels&&labels===photoReference&&
+        el("scanReviewComplete").checked);
+    }
   });
   el("measureScanButton").addEventListener("click",()=>{
     if(!photoReferenceMode||!scanResult||!el("scanReviewComplete").checked)return;
@@ -1994,6 +2037,7 @@ function initializePhoto() {
     el("annotateBeforeDetectButton").disabled=true;
     el("scanReviewComplete").disabled=true;
     el("measureScanButton").disabled=true;
+    el("exportPhotoReferenceButton").disabled=true;
     el("scanReviewTitle").textContent="Review detected walls";
     const fmt=n=>n===null?"not defined":(100*n).toFixed(1)+"%";
     const display=(label,metric)=>label+": "+metric.matches+" matched; "+

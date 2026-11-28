@@ -584,6 +584,29 @@ function openTileDialog(x,z) {
   el("copyTileButton").disabled=present.type==="entrance"||present.type==="exit";
   el("tileDialog").showModal();
 }
+// A file goes to a native destination only when the user requests it.
+// No account, upload API or network connection is involved.
+async function offerJsonFile(text,filename,title){
+  const blob=new Blob([text],{type:"application/json"});
+  const file=typeof File==="function"?
+    new File([blob],filename,{type:"application/json"}):null;
+  if(canShareMaze(navigator,file)){
+    try{
+      await navigator.share({files:[file],title});
+      return "Share sheet closed. Verify the file was saved or received.";
+    }catch(error){
+      if(error?.name==="AbortError")return null;
+      throw error;
+    }
+  }
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement("a");
+  link.href=url;link.download=filename;
+  document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),20000);
+  return "Download started. Keep this file outside browser storage.";
+}
+
 function initializeDialogs() {
   el("recordVoiceButton").addEventListener("click",()=>voiceRecorder.start());
   el("stopVoiceButton").addEventListener("click",()=>voiceRecorder.stop());
@@ -652,28 +675,6 @@ function initializeDialogs() {
     }catch(error){alert("Could not read this maze file: "+error.message);}
     event.target.value="";
   });
-  // A file goes to a native destination only when the user requests it.
-  // No account, upload API or network connection is involved.
-  async function offerJsonFile(text,filename,title){
-    const blob=new Blob([text],{type:"application/json"});
-    const file=typeof File==="function"?
-      new File([blob],filename,{type:"application/json"}):null;
-    if(canShareMaze(navigator,file)){
-      try{
-        await navigator.share({files:[file],title});
-        return "Share sheet closed. Verify the file was saved or received.";
-      }catch(error){
-        if(error?.name==="AbortError")return null;
-        throw error;
-      }
-    }
-    const url=URL.createObjectURL(blob);
-    const link=document.createElement("a");
-    link.href=url;link.download=filename;
-    document.body.append(link);link.click();link.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),20000);
-    return "Download started. Keep this file outside browser storage.";
-  }
   el("rescueSaveButton").addEventListener("click",async()=>{
     const button=el("rescueSaveButton");
     button.disabled=true;

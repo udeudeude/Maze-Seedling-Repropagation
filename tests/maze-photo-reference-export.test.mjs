@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {webcrypto,createHash} from "node:crypto";
 import {newPhotoReference,editPhotoReference} from "../src/maze-photo-reference.mjs";
 import {fingerprintRectifiedPixels,makePhotoReferencePackage,
-  readPhotoReferencePackage} from "../src/maze-photo-reference-export.mjs";
+  readPhotoReferencePackage,scorePhotoReferencePackage} from "../src/maze-photo-reference-export.mjs";
 
 const corners=[
   {x:10,y:10},{x:189,y:10},{x:189,y:189},{x:10,y:189}
@@ -96,4 +96,32 @@ test("rejects duplicate, malformed and misregistered human labels",()=>{
     {type:"entrance",x:2,z:2}]});
   fail({...valid.labels,markers:[{type:"unrecovered",x:1,z:1}]});
   fail({...valid.labels,holes:undefined});
+});
+
+
+test("a retained human reference scores only identical pixels and reports abstention",async()=>{
+  const image={width:180,height:180,
+    data:new Uint8ClampedArray(180*180*4)};
+  for(let i=0;i<image.data.length;i+=4){
+    image.data[i]=210;image.data[i+1]=210;image.data[i+2]=210;
+    image.data[i+3]=255;
+  }
+  const original=new Uint8ClampedArray(image.data);
+  const photoHash=await fingerprintRectifiedPixels(image,webcrypto.subtle);
+  const packet=makePhotoReferencePackage({...settings,photoHash,reference:reference()});
+  const measured=await scorePhotoReferencePackage(packet,image,{
+    sensitivity:.5,subtle:webcrypto.subtle});
+  assert.equal(measured.referenceSha256,photoHash);
+  assert.deepEqual(measured.grid,{columns:18,rows:18});
+  assert.equal(measured.scannerWithheldProposals,true);
+  assert.equal(measured.cellAgreement.walls.misses,2);
+  assert.equal(measured.cellAgreement.holes.misses,1);
+  assert.equal(measured.cellAgreement.start.misses,1);
+  assert.equal(measured.holeCenterAgreement.misses,1);
+  assert.deepEqual(image.data,original,"Scoring must not alter the photograph");
+  image.data[100]=90;
+  await assert.rejects(scorePhotoReferencePackage(packet,image,{
+    subtle:webcrypto.subtle}),/different pixels or alignment/);
+  await assert.rejects(scorePhotoReferencePackage(packet,image,{
+    subtle:webcrypto.subtle,sensitivity:2}),/sensitivity/);
 });

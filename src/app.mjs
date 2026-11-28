@@ -1958,15 +1958,17 @@ function initializePhoto() {
   }
   // An accuracy claim requires an explicit, exhaustive user review of
   // the photograph. Geometry, sensitivity, or tile edits revoke that check.
-  let scanMeasurementReport="";
+  let scanMeasurementReport="",preparedPhotoExport=null,photoExportGeneration=0;
   function abandonPhotoReference(){
     photoReferenceMode=false;
     photoReference=newPhotoReference();
+    preparedPhotoExport=null;photoExportGeneration++;
     el("scanReviewComplete").disabled=true;
     el("exportPhotoReferenceButton").disabled=true;
     el("scanReviewTitle").textContent="Review detected walls";
   }
   function invalidateScanMeasurement() {
+    preparedPhotoExport=null;photoExportGeneration++;
     scanMeasurementReport="";
     el("scanReviewComplete").checked=false;
     el("measureScanButton").disabled=true;
@@ -1974,21 +1976,18 @@ function initializePhoto() {
     el("copyScanReportButton").hidden=true;
     el("scanMeasurementResult").textContent="No measurement yet.";
   }
-  el("scanReviewComplete").addEventListener("change",()=>{
+  el("scanReviewComplete").addEventListener("change",async()=>{
     scanMeasurementReport="";
-    const ready=photoReferenceMode&&el("scanReviewComplete").checked&&!!scanResult;
+    preparedPhotoExport=null;
+    const generation=++photoExportGeneration;
+    const ready=photoReferenceMode&&!photoSuggestionsSeen&&
+      el("scanReviewComplete").checked&&!!scanResult&&!!scanPixels;
     el("measureScanButton").disabled=!ready;
-    el("exportPhotoReferenceButton").disabled=!ready;
+    el("exportPhotoReferenceButton").disabled=true;
     el("copyScanReportButton").hidden=true;
-    el("scanMeasurementResult").textContent="No measurement yet.";
-  });
-  // The original pixels never enter the exported file. A hash of the EXACT
-  // rectified RGBA plane locks every label to one alignment; storing only grid
-  // dimensions would let future tests accidentally score the wrong photograph.
-  el("exportPhotoReferenceButton").addEventListener("click",async()=>{
-    if(!photoReferenceMode||photoSuggestionsSeen||!scanResult||!scanPixels||
-        !el("scanReviewComplete").checked)return;
-    const button=el("exportPhotoReferenceButton");
+    el("scanMeasurementResult").textContent=ready?
+      "Preparing the photograph fingerprint locally…":"No measurement yet.";
+    if(!ready)return;
     const pixels=scanPixels,labels=photoReference;
     const corners=photoCorners.map(point=>({...point}));
     const columns=Number(maze.data.scale[0]),rows=Number(maze.data.scale[2]);
@@ -1996,28 +1995,48 @@ function initializePhoto() {
     const insets=Object.fromEntries(["top","right","bottom","left"].map(side=>[
       side,Number(el("gridInset"+side[0].toUpperCase()+side.slice(1)+"Slider").value)/100
     ]));
-    button.disabled=true;
     try{
+      // Complete the digest BEFORE the next button click. On iPhone the share
+      // sheet must be started directly by a gesture, not after an async hash.
       const photoHash=await fingerprintRectifiedPixels(pixels);
-      // Rendering, new photo selection and corner changes all invalidate the
-      // reference while digesting. Never save a stale label/image pairing.
-      if(!photoReferenceMode||photoSuggestionsSeen||pixels!==scanPixels||
-          labels!==photoReference||!el("scanReviewComplete").checked)
-        throw new Error("The photograph or labels changed; review the current image.");
+      if(generation!==photoExportGeneration||!photoReferenceMode||
+          photoSuggestionsSeen||pixels!==scanPixels||labels!==photoReference||
+          !el("scanReviewComplete").checked)return;
       const packet=makePhotoReferencePackage({reference:labels,photoHash,
         sourceSize,rectifiedSize:{width:pixels.width,height:pixels.height},
         corners,insets,columns,rows,complete:true});
-      const saved=await offerJsonFile(JSON.stringify(packet,null,2),
-        "maze-photo-reference-"+photoHash.slice(0,12)+".json",
+      preparedPhotoExport={
+        text:JSON.stringify(packet,null,2),
+        filename:"maze-photo-reference-"+photoHash.slice(0,12)+".json"
+      };
+      el("exportPhotoReferenceButton").disabled=false;
+      el("scanMeasurementResult").textContent=
+        "Independent labels ready to save. No photograph or maze data is included.";
+    }catch(error){
+      if(generation===photoExportGeneration)
+        el("scanMeasurementResult").textContent=
+          "Could not prepare reference labels: "+error.message;
+    }
+  });
+  // File sharing must begin synchronously during a genuine button click so
+  // iPhone Safari retains transient user activation.
+  el("exportPhotoReferenceButton").addEventListener("click",async()=>{
+    if(!photoReferenceMode||photoSuggestionsSeen||
+        !el("scanReviewComplete").checked||!preparedPhotoExport)return;
+    const prepared=preparedPhotoExport,button=el("exportPhotoReferenceButton");
+    button.disabled=true;
+    try{
+      const saved=await offerJsonFile(prepared.text,prepared.filename,
         "Independent physical-maze reference labels");
-      el("scanMeasurementResult").textContent=saved+" Labels and alignment only, no photograph. "+
-        "Keep the separately retained original photograph to reproduce this benchmark.";
+      el("scanMeasurementResult").textContent=saved?
+        saved+" Labels and alignment only, no photograph. Keep the separately "+
+          "retained original photograph to reproduce this benchmark.":
+        "File sharing cancelled. The local reference is still ready.";
     }catch(error){
       el("scanMeasurementResult").textContent="Reference export unavailable: "+error.message;
     }finally{
       button.disabled=!(photoReferenceMode&&!photoSuggestionsSeen&&
-        pixels===scanPixels&&labels===photoReference&&
-        el("scanReviewComplete").checked);
+        prepared===preparedPhotoExport&&el("scanReviewComplete").checked);
     }
   });
   el("measureScanButton").addEventListener("click",()=>{

@@ -23,6 +23,7 @@ import {MAX_BACKUP_BYTES,createLibraryBackup,parseLibraryBackup,mergeLibraryBack
 import {suggestWalls,applyCaptureFindings} from "./maze-recognize.mjs";
 import {compareScanReview,compareHoleCenters,holeForPhotoReview} from "./maze-scan-evaluation.mjs";
 import {newPhotoReference,editPhotoReference,photoReferenceLabels} from "./maze-photo-reference.mjs";
+import {fingerprintRectifiedPixels,makePhotoReferencePackage} from "./maze-photo-reference-export.mjs";
 import {scanReviewWarning} from "./maze-scan-notice.mjs";
 import {reviewCellAt,reviewPixelAt,centeredReviewScroll} from "./maze-scan-viewport.mjs";
 import {LIBRARY_STORAGE_KEY,newLibrary,readLibrary,activeDocument,saveActiveDocument,
@@ -583,6 +584,29 @@ function openTileDialog(x,z) {
   el("copyTileButton").disabled=present.type==="entrance"||present.type==="exit";
   el("tileDialog").showModal();
 }
+// A file goes to a native destination only when the user requests it.
+// No account, upload API or network connection is involved.
+async function offerJsonFile(text,filename,title){
+  const blob=new Blob([text],{type:"application/json"});
+  const file=typeof File==="function"?
+    new File([blob],filename,{type:"application/json"}):null;
+  if(canShareMaze(navigator,file)){
+    try{
+      await navigator.share({files:[file],title});
+      return "Share sheet closed. Verify the file was saved or received.";
+    }catch(error){
+      if(error?.name==="AbortError")return null;
+      throw error;
+    }
+  }
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement("a");
+  link.href=url;link.download=filename;
+  document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),20000);
+  return "Download started. Keep this file outside browser storage.";
+}
+
 function initializeDialogs() {
   el("recordVoiceButton").addEventListener("click",()=>voiceRecorder.start());
   el("stopVoiceButton").addEventListener("click",()=>voiceRecorder.stop());
@@ -651,28 +675,6 @@ function initializeDialogs() {
     }catch(error){alert("Could not read this maze file: "+error.message);}
     event.target.value="";
   });
-  // A file goes to a native destination only when the user requests it.
-  // No account, upload API or network connection is involved.
-  async function offerJsonFile(text,filename,title){
-    const blob=new Blob([text],{type:"application/json"});
-    const file=typeof File==="function"?
-      new File([blob],filename,{type:"application/json"}):null;
-    if(canShareMaze(navigator,file)){
-      try{
-        await navigator.share({files:[file],title});
-        return "Share sheet closed. Verify the file was saved or received.";
-      }catch(error){
-        if(error?.name==="AbortError")return null;
-        throw error;
-      }
-    }
-    const url=URL.createObjectURL(blob);
-    const link=document.createElement("a");
-    link.href=url;link.download=filename;
-    document.body.append(link);link.click();link.remove();
-    setTimeout(()=>URL.revokeObjectURL(url),20000);
-    return "Download started. Keep this file outside browser storage.";
-  }
   el("rescueSaveButton").addEventListener("click",async()=>{
     const button=el("rescueSaveButton");
     button.disabled=true;
@@ -1956,25 +1958,86 @@ function initializePhoto() {
   }
   // An accuracy claim requires an explicit, exhaustive user review of
   // the photograph. Geometry, sensitivity, or tile edits revoke that check.
-  let scanMeasurementReport="";
+  let scanMeasurementReport="",preparedPhotoExport=null,photoExportGeneration=0;
   function abandonPhotoReference(){
     photoReferenceMode=false;
     photoReference=newPhotoReference();
+    preparedPhotoExport=null;photoExportGeneration++;
     el("scanReviewComplete").disabled=true;
+    el("exportPhotoReferenceButton").disabled=true;
     el("scanReviewTitle").textContent="Review detected walls";
   }
   function invalidateScanMeasurement() {
+    preparedPhotoExport=null;photoExportGeneration++;
     scanMeasurementReport="";
     el("scanReviewComplete").checked=false;
     el("measureScanButton").disabled=true;
+    el("exportPhotoReferenceButton").disabled=true;
     el("copyScanReportButton").hidden=true;
     el("scanMeasurementResult").textContent="No measurement yet.";
   }
-  el("scanReviewComplete").addEventListener("change",()=>{
+  el("scanReviewComplete").addEventListener("change",async()=>{
     scanMeasurementReport="";
-    el("measureScanButton").disabled=!photoReferenceMode||!el("scanReviewComplete").checked||!scanResult;
+    preparedPhotoExport=null;
+    const generation=++photoExportGeneration;
+    const ready=photoReferenceMode&&!photoSuggestionsSeen&&
+      el("scanReviewComplete").checked&&!!scanResult&&!!scanPixels;
+    el("measureScanButton").disabled=!ready;
+    el("exportPhotoReferenceButton").disabled=true;
     el("copyScanReportButton").hidden=true;
-    el("scanMeasurementResult").textContent="No measurement yet.";
+    el("scanMeasurementResult").textContent=ready?
+      "Preparing the photograph fingerprint locally…":"No measurement yet.";
+    if(!ready)return;
+    const pixels=scanPixels,labels=photoReference;
+    const corners=photoCorners.map(point=>({...point}));
+    const columns=Number(maze.data.scale[0]),rows=Number(maze.data.scale[2]);
+    const sourceSize={width:canvas.width,height:canvas.height};
+    const insets=Object.fromEntries(["top","right","bottom","left"].map(side=>[
+      side,Number(el("gridInset"+side[0].toUpperCase()+side.slice(1)+"Slider").value)/100
+    ]));
+    try{
+      // Complete the digest BEFORE the next button click. On iPhone the share
+      // sheet must be started directly by a gesture, not after an async hash.
+      const photoHash=await fingerprintRectifiedPixels(pixels);
+      if(generation!==photoExportGeneration||!photoReferenceMode||
+          photoSuggestionsSeen||pixels!==scanPixels||labels!==photoReference||
+          !el("scanReviewComplete").checked)return;
+      const packet=makePhotoReferencePackage({reference:labels,photoHash,
+        sourceSize,rectifiedSize:{width:pixels.width,height:pixels.height},
+        corners,insets,columns,rows,complete:true});
+      preparedPhotoExport={
+        text:JSON.stringify(packet,null,2),
+        filename:"maze-photo-reference-"+photoHash.slice(0,12)+".json"
+      };
+      el("exportPhotoReferenceButton").disabled=false;
+      el("scanMeasurementResult").textContent=
+        "Independent labels ready to save. No photograph or maze data is included.";
+    }catch(error){
+      if(generation===photoExportGeneration)
+        el("scanMeasurementResult").textContent=
+          "Could not prepare reference labels: "+error.message;
+    }
+  });
+  // File sharing must begin synchronously during a genuine button click so
+  // iPhone Safari retains transient user activation.
+  el("exportPhotoReferenceButton").addEventListener("click",async()=>{
+    if(!photoReferenceMode||photoSuggestionsSeen||
+        !el("scanReviewComplete").checked||!preparedPhotoExport)return;
+    const prepared=preparedPhotoExport,button=el("exportPhotoReferenceButton");
+    button.disabled=true;
+    try{
+      const saved=await offerJsonFile(prepared.text,prepared.filename,
+        "Independent physical-maze reference labels");
+      el("scanMeasurementResult").textContent=saved?
+        saved+" Labels and alignment only, no photograph. Keep the separately "+
+          "retained original photograph to reproduce this benchmark.":
+        "File sharing cancelled. The local reference is still ready.";
+    }catch(error){
+      el("scanMeasurementResult").textContent="Reference export unavailable: "+error.message;
+    }finally{
+      button.disabled=!(photoReferenceMode&&!photoSuggestionsSeen&&
+        prepared===preparedPhotoExport&&el("scanReviewComplete").checked);
+    }
   });
   el("measureScanButton").addEventListener("click",()=>{
     if(!photoReferenceMode||!scanResult||!el("scanReviewComplete").checked)return;
@@ -1994,6 +2057,7 @@ function initializePhoto() {
     el("annotateBeforeDetectButton").disabled=true;
     el("scanReviewComplete").disabled=true;
     el("measureScanButton").disabled=true;
+    el("exportPhotoReferenceButton").disabled=true;
     el("scanReviewTitle").textContent="Review detected walls";
     const fmt=n=>n===null?"not defined":(100*n).toFixed(1)+"%";
     const display=(label,metric)=>label+": "+metric.matches+" matched; "+

@@ -4,7 +4,9 @@
  * This is a reconstruction research control, NOT an original Seedling feature.
  * An annotator starts with an empty reference and only sees the photograph and
  * manually aligned grid. Predicted cells and detector centers never enter it.
- * In-memory only: no photo, annotation, or original maze data is persisted.
+ * In memory by default. The user can explicitly export independently
+ * finished labels and alignment (no photograph) as a separate research file;
+ * no photo or original maze data is automatically stored or transmitted.
  */
 
 export function newPhotoReference(){

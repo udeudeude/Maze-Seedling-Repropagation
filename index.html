@@ -103,7 +103,7 @@
       </section>
       <section class="view view-photo" id="photoView" hidden aria-labelledby="photoTitle">
         <div class="section-top"><div><p class="eyebrow">FROM WOOD TO WORLD</p><h1 id="photoTitle">Capture your maze</h1></div></div>
-        <p class="capture-intro">Choose or take a photograph, or use the optional live preview to frame the board, then align its four corners. Review suggested walls before adding them to your maze, or trace manually.</p>
+        <p class="capture-intro">Choose or take a photograph, or use the optional live preview to frame the board, then align its four corners. Review suggested walls and create a separate maze from your photograph, or explicitly add them to your existing maze. Your saved maze is not replaced.</p>
         <label class="photo-picker photo-picker-single">
           <input id="photoInput" type="file" accept="image/*,.heic,.heif">
           <span class="photo-icon" aria-hidden="true">▧</span>
@@ -186,7 +186,8 @@
           <h2 id="scanReviewTitle">Review detected walls</h2>
           <p id="scanStatus" role="status">Suggestions will appear here.</p>
           <div class="scan-actions">
-            <button type="button" id="applyScanButton" class="primary">Add reviewed walls</button>
+            <button type="button" id="applyScanButton" class="primary">Create new maze from scan</button>
+            <button type="button" id="addScanToCurrentButton">Add to current maze</button>
             <button type="button" id="cancelScanButton">Return to photograph</button>
           </div>
           <div class="scan-modes" role="group" aria-label="Select what to correct">

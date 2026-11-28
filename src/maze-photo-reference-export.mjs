@@ -10,6 +10,8 @@
  */
 import {photoReferenceLabels} from "./maze-photo-reference.mjs";
 import {homographyForCorners} from "./maze-capture.mjs";
+import {suggestWalls} from "./maze-recognize.mjs";
+import {compareScanReview,compareHoleCenters} from "./maze-scan-evaluation.mjs";
 
 export async function fingerprintRectifiedPixels(image,subtle=globalThis.crypto?.subtle) {
   if(!Number.isInteger(image?.width)||!Number.isInteger(image?.height)||
@@ -131,4 +133,49 @@ export function readPhotoReferencePackage(json,{expectedHash,expectedGrid}={}){
       validated.grid.rows!==expectedGrid.rows))
     throw new Error("Reference grid dimensions do not match");
   return validated;
+}
+
+
+/**
+ * Rerun the real classifier against the identical annotated pixel plane.
+ * Requires the original photo to be rectified again by the same geometry.
+ * Rejecting an image mismatch is essential: crop sensitivity previously
+ * reassigned four out of five holes to different physical-grid cells.
+ *
+ * A suspended scanner is explicitly identified; its zero suggestions are
+ * NOT reported as evidence that its classifier achieved useful accuracy.
+ */
+export async function scorePhotoReferencePackage(packet,image,
+  {sensitivity=.5,subtle=globalThis.crypto?.subtle}={}){
+  if(!Number.isFinite(sensitivity)||sensitivity<0||sensitivity>1)
+    throw new RangeError("Expected detection sensitivity from 0 to 1");
+  if(!image||!Number.isInteger(image.width)||!Number.isInteger(image.height)||
+      image.data?.length!==image.width*image.height*4)
+    throw new TypeError("Expected a rectified pixel plane");
+  // Take a snapshot before awaiting the fingerprint: the exact SAME pixels
+  // must be hashed and scored even if a camera view is updated concurrently.
+  const pixels={width:image.width,height:image.height,
+    data:new Uint8ClampedArray(image.data)};
+  const hash=await fingerprintRectifiedPixels(pixels,subtle);
+  const reference=readPhotoReferencePackage(packet,{expectedHash:hash});
+  if(pixels.width!==reference.rectifiedSize.width||
+      pixels.height!==reference.rectifiedSize.height)
+    throw new Error("Reference rectified dimensions do not match");
+  const {columns,rows}=reference.grid;
+  const found=suggestWalls(pixels,{columns,rows,sensitivity});
+  const reviewed=reference.labels;
+  const suggested={walls:found.suggestions??[],
+    holes:found.holes??[],markers:found.markers??[]};
+  return {
+    referenceSha256:hash,grid:{columns,rows},sensitivity,
+    scanQuality:found.quality,
+    scannerWithheldProposals:["grid-mismatch","grid-offset","grid-skew",
+      "dense-perforations","low-contrast"].includes(found.quality),
+    cellAgreement:compareScanReview({columns,rows,suggested,reviewed}),
+    holeCenterAgreement:compareHoleCenters({suggested:suggested.holes,
+      reviewed:reviewed.holes,width:pixels.width,height:pixels.height,
+      columns,rows}),
+    limits:"One manually labeled photograph with unverified grid registration; "+
+      "not a physical camera validation or original Seedling recognition score"
+  };
 }
